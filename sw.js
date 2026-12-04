@@ -1,7 +1,7 @@
 /* Client Timesheet service worker: keeps the app's own files on the phone so it
    opens without internet. It never touches the timesheet entries, which live in
    the browser's local storage on this phone. Bump VERSION when files change. */
-const VERSION = 'timesheet-v6';
+const VERSION = 'timesheet-v7';
 const FILES = [
   './',
   './index.html',
@@ -38,6 +38,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.includes('/notepad/')) return; // the notepad is a separate, always-online page
 
   const key = req.mode === 'navigate' ? './index.html' : req;
   event.respondWith(
