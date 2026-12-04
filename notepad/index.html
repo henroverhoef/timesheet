@@ -26,7 +26,7 @@ button,input,textarea{font:inherit;color:inherit}
 .wrap{max-width:820px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left))}
 .btn{appearance:none;border:1px solid var(--line);background:var(--card);border-radius:10px;min-height:44px;padding:8px 16px;font-weight:600;cursor:pointer}
 .btn.go{background:var(--acc);border-color:var(--acc);color:#111}
-.btn.go:disabled{opacity:.45;cursor:default}
+.btn:disabled{opacity:.45;cursor:default}
 .btn.ghost{background:transparent}
 .mute{color:var(--mute)}
 .mono{font-family:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
@@ -69,13 +69,15 @@ button,input,textarea{font:inherit;color:inherit}
 .drop h2{font-size:30px}
 .drop textarea{width:100%;min-height:132px;resize:vertical;border:2px solid var(--ink);border-radius:12px;background:var(--card);padding:12px 14px;font:15px/1.5 "IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
 .drop .row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;font-size:14px}
+.drop .btns{display:flex;gap:8px;flex-wrap:wrap}
+.pin{color:var(--ink);font-weight:600}
 </style>
 <main id="listView" hidden>
   <section class="drop" aria-labelledby="dropH"><div class="wrap">
     <h2 id="dropH">Drop it here</h2>
     <label class="mute" for="drop" style="font-size:15px">Paste code or type a note. The first line becomes its title.</label>
     <textarea id="drop" spellcheck="false" placeholder="Paste anything…"></textarea>
-    <div class="row"><span class="mute">Ctrl + Enter saves</span><button class="btn go" id="dropBtn" type="button" disabled>Save note</button></div>
+    <div class="row"><span class="mute">Ctrl + Enter replaces My Answers</span><span class="btns"><button class="btn" id="answersBtn" type="button" disabled>Replace My Answers</button> <button class="btn go" id="dropBtn" type="button" disabled>Save as new note</button></span></div>
   </div></section>
 
 <style>
@@ -274,14 +276,15 @@ async function doPoll(force) {
 /* ---- list */
 function renderList() {
   const box = $('#list');
-  $('#dropBtn').disabled = !key || !$('#drop').value.trim();
+  setDropButtons();
   if (!loaded) { box.innerHTML = `<p class="empty">${$('#conn').dataset.s === 'slow' ? "Can't reach the notepad right now. It keeps trying." : 'Loading your notes…'}</p>`; $('#count').textContent = ''; return; }
   const needle = $('#search').value.trim().toLowerCase();
-  const shown = needle ? notes.filter((n) => (titleOf(n) + '\n' + n.body).toLowerCase().includes(needle)) : notes;
+  const found = needle ? notes.filter((n) => (titleOf(n) + '\n' + n.body).toLowerCase().includes(needle)) : notes;
+  const shown = [...PINNED.flatMap((t) => found.filter((n) => pinKey(n) === t)), ...found.filter((n) => !PINNED.includes(pinKey(n)))];
   $('#count').textContent = needle ? `${plural(shown.length, 'match', 'matches')} of ${plural(notes.length, 'note', 'notes')}` : plural(notes.length, 'note', 'notes');
   box.innerHTML = shown.length ? shown.map((n) => {
     const peek = n.body.split('\n').filter((l) => !/^\s*```/.test(l)).slice(0, 4).join('\n').slice(0, 400);
-    return `<article class="note"><button class="open" type="button" data-act="open" data-id="${esc(n.id)}"><h3>${esc(titleOf(n))}</h3>${peek.trim() ? `<pre class="peek${looksCode(n.body.replace(/```.*$/gm, '')) ? '' : ' txt'}">${esc(peek)}</pre>` : ''}<span class="meta">${n.editedBy === 'claude' ? '<b class="who">Claude</b> · ' : ''}${esc(relTime(n.updatedAt))} · ${plural(n.body.length, 'character', 'characters')}</span></button><button class="btn" type="button" data-act="copy" data-id="${esc(n.id)}">Copy</button></article>`;
+    return `<article class="note"><button class="open" type="button" data-act="open" data-id="${esc(n.id)}"><h3>${esc(titleOf(n))}</h3>${peek.trim() ? `<pre class="peek${looksCode(n.body.replace(/```.*$/gm, '')) ? '' : ' txt'}">${esc(peek)}</pre>` : ''}<span class="meta">${PINNED.includes(pinKey(n)) ? '<b class="pin">Pinned</b> · ' : ''}${n.editedBy === 'claude' ? '<b class="who">Claude</b> · ' : ''}${esc(relTime(n.updatedAt))} · ${plural(n.body.length, 'character', 'characters')}</span></button><button class="btn" type="button" data-act="copy" data-id="${esc(n.id)}">Copy</button></article>`;
   }).join('') : `<p class="empty">${needle ? `Nothing matches “${esc($('#search').value)}”.` : 'No notes yet. Paste something above, or ask Claude to add one.'}</p>`;
 }
 
@@ -385,6 +388,28 @@ function syncOpen() {
   $('#banner').hidden = false;
 }
 
+/* "My Answers" is one note that Ctrl + Enter overwrites each time; "Save as new note" keeps adding notes. */
+const ANSWERS = 'My Answers';
+const PINNED = ['my answers', 'claude answers'];
+const pinKey = (n) => n.title.trim().toLowerCase();
+function setDropButtons() { const off = !key || !$('#drop').value.trim(); $('#dropBtn').disabled = off; $('#answersBtn').disabled = off; }
+async function replaceAnswers() {
+  const text = $('#drop').value;
+  if (!text.trim() || !key) return;
+  if (text.length > MAX) { toast('Too long for one note. Split it into two.'); return; }
+  const n = notes.filter((x) => pinKey(x) === 'my answers').sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+  const id = n ? n.id : 'my-answers';
+  if (openId === id && isDirty()) { toast('My Answers is open with unsaved changes. Close it first.'); return; }
+  const prev = n ? { title: n.title, body: n.body } : null;
+  $('#dropBtn').disabled = true; $('#answersBtn').disabled = true;
+  try {
+    const row = await rpc('notepad_save', { p_key: key, p_id: id, p_title: ANSWERS, p_body: text });
+    if (row) { const c = clean(row); notes = [c, ...notes.filter((x) => x.id !== id)]; }
+    $('#drop').value = '';
+    toast(prev ? 'My Answers replaced' : 'My Answers created', prev ? { label: 'Undo', run: () => rpc('notepad_save', { p_key: key, p_id: id, p_title: prev.title, p_body: prev.body }).then(() => poll(true), () => toast("Couldn't undo.")) } : null);
+  } catch (e) { toast(e.badKey ? 'Your key no longer works.' : "Couldn't save. Check your connection; your text is still in the box."); }
+  renderList();
+}
 async function dropSave() {
   const text = $('#drop').value;
   if (!text.trim() || !key) return;
@@ -424,8 +449,9 @@ document.addEventListener('click', (ev) => {
 $('#lockForm').addEventListener('submit', (e) => { e.preventDefault(); unlock($('#keyIn').value); });
 $('#lockBtn').addEventListener('click', () => { save(); showLock('Locked. Enter your key to open the notepad on this device again.'); });
 $('#dropBtn').addEventListener('click', dropSave);
-$('#drop').addEventListener('input', () => { $('#dropBtn').disabled = !key || !$('#drop').value.trim(); });
-$('#drop').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); dropSave(); } });
+$('#answersBtn').addEventListener('click', replaceAnswers);
+$('#drop').addEventListener('input', setDropButtons);
+$('#drop').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); replaceAnswers(); } });
 $('#search').addEventListener('input', renderList);
 $('#newBtn').addEventListener('click', () => openNote(newId()));
 $('#backBtn').addEventListener('click', () => closeNote());
