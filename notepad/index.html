@@ -70,18 +70,30 @@ button,input,textarea{font:inherit;color:inherit}
 .drop textarea{width:100%;min-height:132px;resize:vertical;border:2px solid var(--ink);border-radius:12px;background:var(--card);padding:12px 14px;font:15px/1.5 "IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
 .drop .row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;font-size:14px}
 .drop .btns{display:flex;gap:8px;flex-wrap:wrap}
+.drop.over{background:var(--acc)}
+.drop.over textarea{border-style:dashed}
 .pin{color:var(--ink);font-weight:600}
 </style>
 <main id="listView" hidden>
   <section class="drop" aria-labelledby="dropH"><div class="wrap">
     <h2 id="dropH">Drop it here</h2>
-    <label class="mute" for="drop" style="font-size:15px">Paste code or type a note. The first line becomes its title.</label>
+    <label class="mute" for="drop" style="font-size:15px">Paste code or type a note, or drop files anywhere on this box.</label>
     <textarea id="drop" spellcheck="false" placeholder="Paste anything…"></textarea>
-    <div class="row"><span class="mute">Ctrl + Enter replaces My Answers</span><span class="btns"><button class="btn" id="answersBtn" type="button" disabled>Replace My Answers</button> <button class="btn go" id="dropBtn" type="button" disabled>Save as new note</button></span></div>
+    <div class="row"><span class="mute">Ctrl + Enter replaces My Answers</span><span class="btns"><button class="btn" id="addFilesBtn" type="button">Add files</button> <button class="btn" id="answersBtn" type="button" disabled>Replace My Answers</button> <button class="btn go" id="dropBtn" type="button" disabled>Save as new note</button></span></div>
+    <input type="file" id="fileIn" multiple hidden>
   </div></section>
 
 <style>
-.tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;margin:20px 0 6px}
+.tabs{margin-top:20px;display:flex;width:100%}
+.tabs button{flex:1}
+.seg button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+.tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;margin:12px 0 6px}
+.up .meter{display:block;height:6px;border-radius:3px;background:var(--soft);overflow:hidden;margin-top:8px}
+.up .meter i{display:block;height:100%;background:var(--acc)}
+.up .bad{color:var(--warn);font-weight:600}
+.ftitle{font-size:clamp(24px,5vw,34px);overflow-wrap:anywhere;margin-top:6px}
+.fprev img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:12px;background:#fff}
+.fnote{color:var(--mute);border-top:1px solid var(--line);padding:18px 0;margin:0}
 .tools input{border:1px solid var(--line);border-radius:10px;min-height:44px;padding:8px 12px;background:var(--card)}
 .count{font-size:14px;margin:0 0 10px}
 .note{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:start;border-top:1px solid var(--line);padding:14px 0}
@@ -98,10 +110,11 @@ button,input,textarea{font:inherit;color:inherit}
 .link{appearance:none;border:0;background:none;padding:6px 0;color:var(--acc);font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 </style>
   <div class="wrap">
-    <div class="tools"><input type="search" id="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off"><button class="btn" id="newBtn" type="button">New note</button></div>
+    <div class="seg tabs" role="tablist" aria-label="Show"><button type="button" role="tab" id="tabNotes" aria-selected="true">Notes</button><button type="button" role="tab" id="tabFiles" aria-selected="false">Files</button></div>
+    <div class="tools"><input type="search" id="search" placeholder="Search notes" aria-label="Search" autocomplete="off"><button class="btn" id="newBtn" type="button">New note</button></div>
     <p class="count mute" id="count"></p>
     <div id="list"><p class="empty">Loading your notes…</p></div>
-    <p class="foot mute">Notes sync to every device unlocked with your key, and Claude can read and add notes for you. <button class="link" type="button" id="lockBtn">Lock this device</button></p>
+    <p class="foot mute">Notes and files sync to every device unlocked with your key, and Claude can read and add them for you. <button class="link" type="button" id="lockBtn">Lock this device</button></p>
   </div>
 </main>
 
@@ -138,6 +151,14 @@ button,input,textarea{font:inherit;color:inherit}
   <div class="banner" id="banner" hidden><span id="bannerText"></span><span><button class="btn" type="button" id="loadTheirs">Load latest</button> <button class="btn ghost" type="button" id="keepMine">Keep mine</button></span></div>
   <div id="preview"></div>
   <textarea class="body" id="nBody" spellcheck="false" aria-label="Note text" hidden></textarea>
+</main>
+
+<main id="fileView" class="wrap" hidden>
+  <div class="nbar"><button class="back" id="fBack" type="button">‹ All files</button><span class="save" id="fState" role="status"></span></div>
+  <h2 class="ftitle" id="fName"></h2>
+  <p class="nmeta" id="fMeta"></p>
+  <div class="ntools"><button class="btn go" type="button" id="fDownload">Download</button><button class="btn" type="button" id="fCopy" hidden>Copy text</button><button class="btn ghost" type="button" id="fDelete">Delete</button></div>
+  <div id="fBody" class="fprev"></div>
 </main>
 
 <style>
@@ -231,8 +252,8 @@ function setSave(t, bad) { const el = $('#save'); el.textContent = t || ''; el.c
 
 /* ---- lock / unlock */
 function showLock(msg) {
-  key = ''; store.set(''); notes = []; loaded = false; stamp = null; queue.clear();
-  $('#listView').hidden = true; $('#noteView').hidden = true; $('#lockView').hidden = false;
+  key = ''; store.set(''); notes = []; files = []; fileCache.clear(); uploads.length = 0; fileOpen = null; loaded = false; stamp = null; queue.clear();
+  $('#listView').hidden = true; $('#noteView').hidden = true; $('#fileView').hidden = true; $('#lockView').hidden = false;
   openId = null; setConn('locked'); $('#keyErr').textContent = msg || '';
   setTimeout(() => $('#keyIn').focus(), 50);
 }
@@ -262,9 +283,11 @@ async function doPoll(force) {
     const s = await rpc('notepad_stamp', { p_key: key });
     setConn('live');
     if (force || s !== stamp || !loaded) {
-      const rows = await rpc('notepad_list', { p_key: key });
+      const [rows, frows] = await Promise.all([rpc('notepad_list', { p_key: key }), rpc('notepad_files_list', { p_key: key })]);
       stamp = s; loaded = true;
       notes = (rows || []).map(clean).sort((a, b) => b.updatedAt - a.updatedAt);
+      files = (frows || []).map(cleanFile);
+      if (fileOpen && !files.some((f) => f.id === fileOpen)) { closeFile(); toast('That file was deleted.'); }
       if (pendingHash) { const h = pendingHash; pendingHash = null; if (noteById(h)) openNote(h); }
       syncOpen();
       if (!openId) renderList();
@@ -278,8 +301,12 @@ async function doPoll(force) {
 
 /* ---- list */
 function renderList() {
+  setDropButtons(); paintTabs();
+  if (tab === 'files' && loaded) return renderFiles();
+  renderNotes();
+}
+function renderNotes() {
   const box = $('#list');
-  setDropButtons();
   if (!loaded) { box.innerHTML = `<p class="empty">${$('#conn').dataset.s === 'slow' ? "Can't reach the notepad right now. It keeps trying." : 'Loading your notes…'}</p>`; $('#count').textContent = ''; return; }
   const needle = $('#search').value.trim().toLowerCase();
   const found = needle ? notes.filter((n) => (titleOf(n) + '\n' + n.body).toLowerCase().includes(needle)) : notes;
@@ -325,7 +352,7 @@ function openNote(id) {
   base = n ? { title: n.title, body: n.body } : { title: '', body: '' };
   $('#nTitle').value = base.title; $('#nBody').value = base.body;
   mode = n && n.body.trim() ? 'read' : 'edit';
-  $('#listView').hidden = true; $('#noteView').hidden = false; $('#banner').hidden = true;
+  $('#listView').hidden = true; $('#fileView').hidden = true; $('#noteView').hidden = false; $('#banner').hidden = true;
   setSave(''); paintNote(); window.scrollTo(0, 0);
   if (mode === 'edit') setTimeout(() => (n ? $('#nBody') : $('#nTitle')).focus(), 60);
   if (/^[A-Za-z0-9-]+$/.test(id) && location.hash !== '#' + id) { pushedHash = true; location.hash = id; }
@@ -413,6 +440,141 @@ async function replaceAnswers() {
   } catch (e) { toast(e.badKey ? 'Your key no longer works.' : "Couldn't save. Check your connection; your text is still in the box."); }
   renderList();
 }
+/* ---- files: stored in pieces in the notepad database (25 MB each, 250 MB in total) */
+const MAX_FILE = 25 * 1024 * 1024, MAX_TOTAL = 250 * 1024 * 1024, UP_PIECE = 1572864, DOWN_PIECE = 3145728;
+let files = [], tab = 'notes', fileOpen = null, delArm = null;
+const uploads = [], fileCache = new Map();
+try { if (localStorage.getItem('live-notepad.tab') === 'files') tab = 'files'; } catch (e) { /* default to notes */ }
+const cleanFile = (r) => ({ id: String(r.id), name: String(r.name || 'file'), mime: String(r.mime || ''), size: Number(r.size) || 0, by: r.created_by === 'claude' ? 'claude' : 'you', createdAt: toMs(r.created_at), updatedAt: toMs(r.updated_at) });
+const fileById = (id) => files.find((f) => f.id === id);
+const extOf = (name) => { const m = /\.([A-Za-z0-9]+)$/.exec(name); return m ? m[1].toLowerCase() : ''; };
+const TEXT_EXT = 'txt md csv tsv json jsonl log sql py js mjs ts tsx jsx html htm css scss xml yaml yml toml ini cfg conf env sh bash zsh ps1 bat r java kt scala go rs rb php c h cpp hpp cs swift ipynb dockerfile gitignore properties'.split(' ');
+const IMG_EXT = 'png jpg jpeg gif webp svg bmp'.split(' ');
+const isText = (f) => /^text\//.test(f.mime) || /json|xml|javascript|sql|yaml|x-sh|x-python|x-ipynb/.test(f.mime) || TEXT_EXT.includes(extOf(f.name));
+const isImage = (f) => /^image\/(png|jpe?g|gif|webp|svg\+xml|bmp)$/.test(f.mime) || IMG_EXT.includes(extOf(f.name));
+const MIME_BY_EXT = { csv: 'text/csv', md: 'text/markdown', json: 'application/json', txt: 'text/plain', log: 'text/plain', py: 'text/x-python', sql: 'application/sql', js: 'text/javascript', ts: 'text/plain', yaml: 'text/yaml', yml: 'text/yaml', xml: 'application/xml', html: 'text/html', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', pdf: 'application/pdf', zip: 'application/zip', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+const mimeFor = (f) => f.mime && f.mime !== 'application/octet-stream' ? f.mime : MIME_BY_EXT[extOf(f.name)] || 'application/octet-stream';
+function fmtSize(n) { if (n < 1024) return `${n} B`; if (n < 1048576) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`; return `${(n / 1048576).toFixed(1)} MB`; }
+const kindOf = (f) => (extOf(f.name) || (f.mime.split('/')[1] || 'file')).toUpperCase().slice(0, 12);
+function b64ToBytes(b64) { const s = atob(String(b64 || '').replace(/\s/g, '')); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+function bytesToB64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+
+function setTab(t) { tab = t; try { localStorage.setItem('live-notepad.tab', t); } catch (e) { /* not needed */ } $('#search').value = ''; renderList(); }
+function paintTabs() {
+  $('#tabNotes').setAttribute('aria-selected', tab === 'notes'); $('#tabFiles').setAttribute('aria-selected', tab === 'files');
+  $('#tabNotes').textContent = loaded ? `Notes · ${notes.length}` : 'Notes';
+  $('#tabFiles').textContent = loaded ? `Files · ${files.length}` : 'Files';
+  $('#search').placeholder = tab === 'files' ? 'Search files' : 'Search notes';
+  $('#newBtn').textContent = tab === 'files' ? 'Add files' : 'New note';
+}
+function renderFiles() {
+  const needle = $('#search').value.trim().toLowerCase();
+  const shown = needle ? files.filter((f) => f.name.toLowerCase().includes(needle)) : files;
+  const used = files.reduce((a, f) => a + f.size, 0);
+  $('#count').textContent = `${needle ? `${plural(shown.length, 'match', 'matches')} of ` : ''}${plural(files.length, 'file', 'files')} · ${fmtSize(used)} of 250 MB used`;
+  const ups = uploads.map((u, i) => `<div class="note up"><div><h3>${esc(u.name)}</h3>${u.error ? `<span class="meta bad">${esc(u.error)}</span>` : `<span class="meta">Uploading… ${u.pct}%</span><span class="meter"><i style="width:${u.pct}%"></i></span>`}</div>${u.error ? `<span class="side"><button class="btn ghost" type="button" data-act="up-dismiss" data-i="${i}">Dismiss</button></span>` : ''}</div>`).join('');
+  const rows = shown.map((f) => `<article class="note"><button class="open" type="button" data-act="fopen" data-id="${esc(f.id)}"><h3>${esc(f.name)}</h3><span class="meta">${f.by === 'claude' ? '<b class="who">Claude</b> · ' : ''}${esc(relTime(f.updatedAt))} · ${fmtSize(f.size)} · ${esc(kindOf(f))}</span></button><span class="side"><button class="btn" type="button" data-act="fdown" data-id="${esc(f.id)}">Download</button><button class="btn ghost" type="button" data-act="fdel" data-id="${esc(f.id)}">${delArm === f.id ? 'Sure? Tap again' : 'Delete'}</button></span></article>`).join('');
+  $('#list').innerHTML = ups + (rows || (uploads.length ? '' : `<p class="empty">${needle ? `No files match “${esc($('#search').value)}”.` : 'No files yet. Drop files on the box above or tap Add files. Claude can add files for you too.'}</p>`));
+}
+async function getBytes(f, onPct) {
+  if (fileCache.has(f.id)) return fileCache.get(f.id);
+  const out = new Uint8Array(f.size);
+  let off = 0;
+  while (off < f.size) {
+    const part = b64ToBytes(await rpc('notepad_file_read', { p_key: key, p_id: f.id, p_offset: off, p_len: DOWN_PIECE }));
+    if (!part.length) break;
+    out.set(part, off); off += part.length;
+    if (onPct) onPct(Math.round((off / f.size) * 100));
+  }
+  fileCache.set(f.id, out);
+  return out;
+}
+async function downloadFile(id) {
+  const f = fileById(id); if (!f) return;
+  try {
+    const bytes = await getBytes(f, (pct) => { if (pct < 100) toast(`Downloading ${f.name}… ${pct}%`); });
+    const url = URL.createObjectURL(new Blob([bytes], { type: mimeFor(f) }));
+    const a = document.createElement('a'); a.href = url; a.download = f.name; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast(`Downloaded ${f.name}`);
+  } catch (e) { toast(e.badKey ? 'Your key no longer works.' : "Couldn't download. Check your connection and try again."); }
+}
+async function uploadOne(file) {
+  const u = { name: file.name || 'pasted-file', pct: 0, error: '' };
+  uploads.push(u); renderList();
+  const used = files.reduce((a, f) => a + f.size, 0);
+  if (file.size > MAX_FILE) { u.error = `${fmtSize(file.size)} is too big. Files can be up to 25 MB.`; renderList(); return; }
+  if (used + file.size > MAX_TOTAL) { u.error = 'Not enough space left (250 MB in total). Delete some files first.'; renderList(); return; }
+  const id = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const mime = file.type || MIME_BY_EXT[extOf(u.name)] || 'application/octet-stream';
+    for (let off = 0, part = 0; part === 0 || off < bytes.length; off += UP_PIECE, part++) {
+      await rpc('notepad_file_part', { p_key: key, p_id: id, p_name: u.name, p_mime: mime, p_part: part, p_b64: bytesToB64(bytes.subarray(off, off + UP_PIECE)) });
+      u.pct = Math.min(99, Math.round(((off + UP_PIECE) / Math.max(1, bytes.length)) * 100)); renderList();
+    }
+    const rows = await rpc('notepad_file_finish', { p_key: key, p_id: id });
+    if (rows && rows[0]) { files = [cleanFile(rows[0]), ...files.filter((x) => x.id !== id)]; fileCache.set(id, bytes); }
+    uploads.splice(uploads.indexOf(u), 1); renderList();
+    toast(`Uploaded ${u.name}`);
+  } catch (e) {
+    u.error = e.badKey ? 'Your key no longer works.' : /too large/.test(e.message) ? 'Too big: files can be up to 25 MB.' : /storage full/.test(e.message) ? 'Not enough space left (250 MB in total).' : "Couldn't upload. Check your connection and try again.";
+    renderList();
+  }
+}
+async function uploadFiles(list) {
+  list = [...(list || [])].filter((f) => f && typeof f.size === 'number');
+  if (!list.length || !key) return;
+  if (openId) closeNote(); if (fileOpen) closeFile();
+  setTab('files');
+  for (const f of list) await uploadOne(f);
+}
+async function delFile(id) {
+  const f = fileById(id); if (!f) return;
+  try {
+    await rpc('notepad_file_delete', { p_key: key, p_id: id });
+    files = files.filter((x) => x.id !== id); fileCache.delete(id);
+    if (fileOpen === id) closeFile();
+    renderList(); toast(`Deleted ${f.name}`);
+  } catch (e) { toast("Couldn't delete. Try again."); }
+}
+function armDelete(id, btn) {
+  if (delArm === id) { delArm = null; delFile(id); return; }
+  delArm = id; btn.textContent = 'Sure? Tap again';
+  setTimeout(() => { if (delArm === id) { delArm = null; if (fileOpen === id) $('#fDelete').textContent = 'Delete'; else renderList(); } }, 3000);
+}
+async function openFile(id) {
+  const f = fileById(id); if (!f) return;
+  fileOpen = id;
+  $('#listView').hidden = true; $('#noteView').hidden = true; $('#fileView').hidden = false; window.scrollTo(0, 0);
+  $('#fName').textContent = f.name;
+  $('#fMeta').textContent = `Added by ${f.by === 'claude' ? 'Claude' : 'you'} ${relTime(f.createdAt)} · ${fmtSize(f.size)} · ${kindOf(f)}`;
+  $('#fCopy').hidden = true; $('#fDelete').textContent = 'Delete'; $('#fState').textContent = '';
+  const body = $('#fBody');
+  if (!(isText(f) || isImage(f)) || f.size > 5 * 1024 * 1024) { body.innerHTML = `<p class="fnote">${f.size > 5 * 1024 * 1024 ? 'This file is too big to preview here.' : "There's no preview for this kind of file."} Download it to open it.</p>`; return; }
+  body.innerHTML = '<p class="fnote">Loading preview…</p>';
+  try {
+    const bytes = await getBytes(f);
+    if (fileOpen !== id) return;
+    if (isImage(f)) {
+      const url = URL.createObjectURL(new Blob([bytes], { type: mimeFor(f) }));
+      body.innerHTML = `<img alt="${esc(f.name)}" src="${url}">`;
+    } else {
+      const text = new TextDecoder('utf-8').decode(bytes);
+      const cut = text.length > 300000;
+      body.innerHTML = `<figure class="code"><figcaption><span>${esc(kindOf(f))}${cut ? ' · first 300 000 characters' : ''}</span></figcaption><pre><code>${esc(cut ? text.slice(0, 300000) : text)}</code></pre></figure>`;
+      $('#fCopy').hidden = false; $('#fCopy').onclick = () => copy(text, 'File text copied');
+    }
+  } catch (e) { if (fileOpen === id) body.innerHTML = `<p class="fnote">${e.badKey ? 'Your key no longer works.' : "Couldn't load the preview. You can still try Download."}</p>`; }
+}
+function closeFile() {
+  if (!fileOpen) return;
+  fileOpen = null; delArm = null;
+  $('#fBody').innerHTML = '';
+  $('#fileView').hidden = true; $('#listView').hidden = false; renderList();
+}
+
 /* Pins live in the database, so they show on every device. */
 async function togglePin(id) {
   const n = noteById(id); if (!n || !key) return;
@@ -460,6 +622,10 @@ document.addEventListener('click', (ev) => {
   const n = noteById(t.dataset.id);
   if (t.dataset.act === 'open') openNote(t.dataset.id);
   else if (t.dataset.act === 'pin') togglePin(t.dataset.id);
+  else if (t.dataset.act === 'fopen') openFile(t.dataset.id);
+  else if (t.dataset.act === 'fdown') downloadFile(t.dataset.id);
+  else if (t.dataset.act === 'fdel') armDelete(t.dataset.id, t);
+  else if (t.dataset.act === 'up-dismiss') { uploads.splice(Number(t.dataset.i), 1); renderList(); }
   else if (t.dataset.act === 'copy' && n) copy(n.body, `Copied “${titleOf(n).slice(0, 40)}”`);
   else if (t.dataset.act === 'copy-part') { const p = parts[Number(t.dataset.i)]; if (p) copy(p.code, 'Code copied'); }
 });
@@ -470,7 +636,22 @@ $('#answersBtn').addEventListener('click', replaceAnswers);
 $('#drop').addEventListener('input', setDropButtons);
 $('#drop').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); replaceAnswers(); } });
 $('#search').addEventListener('input', renderList);
-$('#newBtn').addEventListener('click', () => openNote(newId()));
+$('#newBtn').addEventListener('click', () => { if (tab === 'files') $('#fileIn').click(); else openNote(newId()); });
+$('#tabNotes').addEventListener('click', () => setTab('notes'));
+$('#tabFiles').addEventListener('click', () => setTab('files'));
+$('#addFilesBtn').addEventListener('click', () => $('#fileIn').click());
+$('#fileIn').addEventListener('change', (e) => { const l = [...e.target.files]; e.target.value = ''; uploadFiles(l); });
+$('#fBack').addEventListener('click', closeFile);
+$('#fDownload').addEventListener('click', () => downloadFile(fileOpen));
+$('#fDelete').addEventListener('click', (e) => armDelete(fileOpen, e.target));
+/* Drop files anywhere on the page (the drop box lights up), or paste a copied file or screenshot into the box. */
+let dragDepth = 0;
+const hasFiles = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+document.addEventListener('dragenter', (e) => { if (!hasFiles(e) || !key) return; dragDepth++; $('.drop').classList.add('over'); });
+document.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('.drop').classList.remove('over'); });
+document.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+document.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth = 0; $('.drop').classList.remove('over'); uploadFiles(e.dataTransfer.files); });
+$('#drop').addEventListener('paste', (e) => { const fl = e.clipboardData && e.clipboardData.files; if (fl && fl.length) { e.preventDefault(); uploadFiles(fl); } });
 $('#backBtn').addEventListener('click', () => closeNote());
 $('#mRead').addEventListener('click', () => { mode = 'read'; paintNote(); });
 $('#mEdit').addEventListener('click', () => { mode = 'edit'; paintNote(); $('#nBody').focus(); });
@@ -485,7 +666,7 @@ $('#nBody').addEventListener('keydown', (e) => {
 });
 $('#loadTheirs').addEventListener('click', () => { const n = noteById(openId); if (!n) return; base = { title: n.title, body: n.body }; $('#nTitle').value = n.title; $('#nBody').value = n.body; $('#banner').hidden = true; paintNote(); setSave('Loaded the latest version'); });
 $('#keepMine').addEventListener('click', () => { const n = noteById(openId); if (n) base = { title: n.title, body: n.body }; $('#banner').hidden = true; save(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openId && !/^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName)) closeNote(); });
+document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName)) return; if (openId) closeNote(); else if (fileOpen) closeFile(); });
 window.addEventListener('hashchange', route);
 window.addEventListener('online', () => poll(true));
 window.addEventListener('pagehide', save);
