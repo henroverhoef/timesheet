@@ -85,6 +85,8 @@ button,input,textarea{font:inherit;color:inherit}
 .tools input{border:1px solid var(--line);border-radius:10px;min-height:44px;padding:8px 12px;background:var(--card)}
 .count{font-size:14px;margin:0 0 10px}
 .note{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:start;border-top:1px solid var(--line);padding:14px 0}
+.side{display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.side .btn{min-width:84px}
 .note .open{appearance:none;border:0;background:none;padding:0;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:6px}
 .note h3{font-size:20px;overflow-wrap:anywhere}
 .peek{margin:0;font:13px/1.5 "IBM Plex Mono",ui-monospace,monospace;color:var(--mute);white-space:pre-wrap;overflow-wrap:anywhere;max-height:6em;overflow:hidden}
@@ -130,6 +132,7 @@ button,input,textarea{font:inherit;color:inherit}
   <div class="ntools">
     <div class="seg" role="group" aria-label="View"><button type="button" id="mRead" aria-pressed="true">Read</button><button type="button" id="mEdit" aria-pressed="false">Edit</button></div>
     <button class="btn go" type="button" id="copyAll">Copy all</button>
+    <button class="btn" type="button" id="pinBtn">Pin</button>
     <button class="btn ghost" type="button" id="delBtn">Delete</button>
   </div>
   <div class="banner" id="banner" hidden><span id="bannerText"></span><span><button class="btn" type="button" id="loadTheirs">Load latest</button> <button class="btn ghost" type="button" id="keepMine">Keep mine</button></span></div>
@@ -177,7 +180,7 @@ async function rpc(fn, args) {
 }
 function clean(r) {
   return { id: String(r.id), title: String(r.title || ''), body: String(r.body || ''), by: r.created_by === 'claude' ? 'claude' : 'you',
-    editedBy: r.edited_by === 'claude' ? 'claude' : 'you', createdAt: toMs(r.created_at), updatedAt: toMs(r.updated_at) };
+    editedBy: r.edited_by === 'claude' ? 'claude' : 'you', createdAt: toMs(r.created_at), updatedAt: toMs(r.updated_at), pinned: r.pinned === true };
 }
 const noteById = (id) => notes.find((n) => n.id === id);
 function deriveTitle(body) {
@@ -280,11 +283,11 @@ function renderList() {
   if (!loaded) { box.innerHTML = `<p class="empty">${$('#conn').dataset.s === 'slow' ? "Can't reach the notepad right now. It keeps trying." : 'Loading your notes…'}</p>`; $('#count').textContent = ''; return; }
   const needle = $('#search').value.trim().toLowerCase();
   const found = needle ? notes.filter((n) => (titleOf(n) + '\n' + n.body).toLowerCase().includes(needle)) : notes;
-  const shown = [...PINNED.flatMap((t) => found.filter((n) => pinKey(n) === t)), ...found.filter((n) => !PINNED.includes(pinKey(n)))];
+  const shown = [...found.filter((n) => n.pinned), ...found.filter((n) => !n.pinned)];
   $('#count').textContent = needle ? `${plural(shown.length, 'match', 'matches')} of ${plural(notes.length, 'note', 'notes')}` : plural(notes.length, 'note', 'notes');
   box.innerHTML = shown.length ? shown.map((n) => {
     const peek = n.body.split('\n').filter((l) => !/^\s*```/.test(l)).slice(0, 4).join('\n').slice(0, 400);
-    return `<article class="note"><button class="open" type="button" data-act="open" data-id="${esc(n.id)}"><h3>${esc(titleOf(n))}</h3>${peek.trim() ? `<pre class="peek${looksCode(n.body.replace(/```.*$/gm, '')) ? '' : ' txt'}">${esc(peek)}</pre>` : ''}<span class="meta">${PINNED.includes(pinKey(n)) ? '<b class="pin">Pinned</b> · ' : ''}${n.editedBy === 'claude' ? '<b class="who">Claude</b> · ' : ''}${esc(relTime(n.updatedAt))} · ${plural(n.body.length, 'character', 'characters')}</span></button><button class="btn" type="button" data-act="copy" data-id="${esc(n.id)}">Copy</button></article>`;
+    return `<article class="note"><button class="open" type="button" data-act="open" data-id="${esc(n.id)}"><h3>${esc(titleOf(n))}</h3>${peek.trim() ? `<pre class="peek${looksCode(n.body.replace(/```.*$/gm, '')) ? '' : ' txt'}">${esc(peek)}</pre>` : ''}<span class="meta">${n.pinned ? '<b class="pin">Pinned</b> · ' : ''}${n.editedBy === 'claude' ? '<b class="who">Claude</b> · ' : ''}${esc(relTime(n.updatedAt))} · ${plural(n.body.length, 'character', 'characters')}</span></button><span class="side"><button class="btn" type="button" data-act="copy" data-id="${esc(n.id)}">Copy</button><button class="btn ghost" type="button" data-act="pin" data-id="${esc(n.id)}" aria-label="${n.pinned ? 'Unpin' : 'Pin'} ${esc(titleOf(n))}">${n.pinned ? 'Unpin' : 'Pin'}</button></span></article>`;
   }).join('') : `<p class="empty">${needle ? `Nothing matches “${esc($('#search').value)}”.` : 'No notes yet. Paste something above, or ask Claude to add one.'}</p>`;
 }
 
@@ -312,6 +315,7 @@ function paintNote() {
       : `<p class="prose">${esc(p.text)}</p>`)).join('') : '<p class="prose mute">Nothing here yet. Tap Edit to write, or paste.</p>';
   } else grow();
   $('#nMeta').textContent = metaText(noteById(openId));
+  paintPin();
 }
 function grow() { const t = $('#nBody'); t.style.height = 'auto'; t.style.height = Math.max(320, t.scrollHeight + 4) + 'px'; }
 function openNote(id) {
@@ -359,7 +363,7 @@ async function flush() {
       }
       const row = await rpc('notepad_save', { p_key: key, p_id: id, p_title: d.title, p_body: d.body });
       if (row) { const n = clean(row); notes = [n, ...notes.filter((x) => x.id !== id)]; if (id === openId) { base = { title: n.title, body: n.body }; existed = true; } }
-      if (id === openId) { setSave(isDirty() ? 'Unsaved changes' : 'Saved'); $('#nMeta').textContent = metaText(noteById(id)); if (isDirty()) schedule(); }
+      if (id === openId) { setSave(isDirty() ? 'Unsaved changes' : 'Saved'); $('#nMeta').textContent = metaText(noteById(id)); paintPin(); if (isDirty()) schedule(); }
     } catch (e) {
       if (e.badKey) { writing = false; showLock('This key no longer works. Enter your current key.'); return; }
       if (!queue.has(id)) queue.set(id, d);
@@ -375,7 +379,7 @@ function syncOpen() {
   const n = noteById(openId);
   if (!n) { if (existed && !queue.has(openId) && !writing) { toast('That note was deleted.'); closeNote({ discard: true }); } return; }
   existed = true;
-  if (n.title === base.title && n.body === base.body) { $('#nMeta').textContent = metaText(n); return; }
+  if (n.title === base.title && n.body === base.body) { $('#nMeta').textContent = metaText(n); paintPin(); return; }
   if (!isDirty()) {
     base = { title: n.title, body: n.body };
     const ta = $('#nBody'), pos = ta.selectionStart;
@@ -390,7 +394,6 @@ function syncOpen() {
 
 /* "My Answers" is one note that Ctrl + Enter overwrites each time; "Save as new note" keeps adding notes. */
 const ANSWERS = 'My Answers';
-const PINNED = ['my answers', 'claude answers'];
 const pinKey = (n) => n.title.trim().toLowerCase();
 function setDropButtons() { const off = !key || !$('#drop').value.trim(); $('#dropBtn').disabled = off; $('#answersBtn').disabled = off; }
 async function replaceAnswers() {
@@ -410,6 +413,19 @@ async function replaceAnswers() {
   } catch (e) { toast(e.badKey ? 'Your key no longer works.' : "Couldn't save. Check your connection; your text is still in the box."); }
   renderList();
 }
+/* Pins live in the database, so they show on every device. */
+async function togglePin(id) {
+  const n = noteById(id); if (!n || !key) return;
+  const want = !n.pinned;
+  const set = (v) => { notes = notes.map((x) => (x.id === id ? { ...x, pinned: v } : x)); if (openId === id) paintPin(); else renderList(); };
+  set(want);
+  try {
+    const row = await rpc('notepad_pin', { p_key: key, p_id: id, p_pinned: want });
+    if (row) set(row.pinned === true);
+    toast(want ? 'Pinned to the top' : 'Unpinned');
+  } catch (e) { set(!want); toast(e.badKey ? 'Your key no longer works.' : "Couldn't change the pin. Try again."); }
+}
+function paintPin() { const n = noteById(openId); const b = $('#pinBtn'); b.disabled = !n; b.textContent = n && n.pinned ? 'Unpin' : 'Pin'; }
 async function dropSave() {
   const text = $('#drop').value;
   if (!text.trim() || !key) return;
@@ -443,6 +459,7 @@ document.addEventListener('click', (ev) => {
   const t = ev.target.closest('[data-act]'); if (!t) return;
   const n = noteById(t.dataset.id);
   if (t.dataset.act === 'open') openNote(t.dataset.id);
+  else if (t.dataset.act === 'pin') togglePin(t.dataset.id);
   else if (t.dataset.act === 'copy' && n) copy(n.body, `Copied “${titleOf(n).slice(0, 40)}”`);
   else if (t.dataset.act === 'copy-part') { const p = parts[Number(t.dataset.i)]; if (p) copy(p.code, 'Code copied'); }
 });
@@ -458,6 +475,7 @@ $('#backBtn').addEventListener('click', () => closeNote());
 $('#mRead').addEventListener('click', () => { mode = 'read'; paintNote(); });
 $('#mEdit').addEventListener('click', () => { mode = 'edit'; paintNote(); $('#nBody').focus(); });
 $('#copyAll').addEventListener('click', () => copy($('#nBody').value, 'Whole note copied'));
+$('#pinBtn').addEventListener('click', () => togglePin(openId));
 $('#delBtn').addEventListener('click', () => { if (noteById(openId)) del(openId); else closeNote({ discard: true }); });
 $('#nTitle').addEventListener('input', schedule);
 $('#nBody').addEventListener('input', () => { grow(); schedule(); });
